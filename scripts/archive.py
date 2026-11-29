@@ -1,4 +1,4 @@
-"""Portable backup for download / upload to MoLab sidebar after each session."""
+"""Portable archive of experiment artifacts."""
 import argparse
 import shutil
 from pathlib import Path

@@ -24,11 +24,12 @@ def load_config(path):
 
 def tune(args):
     cfg=load_config(args.config); cat=split_catalog(Catalog(read_json(args.catalog)),'validation')
+    reference=split_catalog(Catalog(read_json(args.reference_catalog)), 'validation') if args.reference_catalog else None
     trials=[]; out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     for particles,cost,tau in product((256,512),(.001,.004),(.7,1.)):
         candidate=replace(cfg,particles=particles,cost=cost,tau=tau)
         path=out/f'trial_{particles}_{cost}_{tau}.json'
-        signature={'catalog':cat.hash,'config':asdict(candidate),'users':args.users,
+        signature={'catalog':cat.hash,'reference_catalog':reference.hash if reference else cat.hash,'config':asdict(candidate),'users':args.users,
                    'code_hash':digest({p.name:p.read_text() for p in Path(__file__).parent.glob('*.py')})}
         if path.exists():
             trial=read_json(path)
@@ -37,7 +38,7 @@ def tune(args):
             scores=[]; start=time.perf_counter()
             for regime in ('aligned','conflict','mixed','nonlinear'):
                 for user in range(args.users):
-                    episode=run_episode(cat,candidate,'full',f'validation-{user}',7,regime)
+                    episode=run_episode(cat,candidate,'full',f'validation-{user}',7,regime,reference_catalog=reference)
                     scores.append(episode['rows'][-1]['net_utility'])
             trial={'signature':signature,'score':float(np.mean(scores)),
                    'seconds':time.perf_counter()-start,'config':asdict(candidate)}
@@ -56,29 +57,30 @@ def main():
     sub=p.add_subparsers(dest='command',required=True)
     fetch=sub.add_parser('fetch'); fetch.add_argument('--out',default='data/catalog_raw.json'); fetch.add_argument('--revision',default='main'); fetch.add_argument('--max-cities',type=int,default=200)
     fixture=sub.add_parser('fixture'); fixture.add_argument('--out',default='data/fixture.json'); fixture.add_argument('--items',type=int,default=100)
-    ex=sub.add_parser('extract'); ex.add_argument('--catalog',required=True); ex.add_argument('--out',required=True); ex.add_argument('--cache',default='data/cache'); ex.add_argument('--backend',choices=('lexical','llm'),default='lexical'); ex.add_argument('--model',default='Qwen/Qwen2.5-7B-Instruct'); ex.add_argument('--revision')
+    ex=sub.add_parser('extract'); ex.add_argument('--catalog',required=True); ex.add_argument('--out',required=True); ex.add_argument('--cache',default='data/cache'); ex.add_argument('--backend',choices=('lexical','llm'),default='lexical'); ex.add_argument('--model',default='Qwen/Qwen2.5-0.5B-Instruct'); ex.add_argument('--revision')
     for name in ('run','tune','replay','benchmark'):
         q=sub.add_parser(name); q.add_argument('--catalog',required=True); q.add_argument('--out',required=True); q.add_argument('--config')
         if name=='run':
-            q.add_argument('--methods',nargs='+',choices=METHODS,default=list(METHODS)); q.add_argument('--seeds',nargs='+',type=int,default=[11,29,47]); q.add_argument('--users',type=int,default=30); q.add_argument('--regimes',nargs='+',default=['aligned','mixed','conflict','nonlinear']); q.add_argument('--split',choices=('train','validation','test'),default='test'); q.add_argument('--max-seconds',type=float)
-        elif name=='tune': q.add_argument('--users',type=int,default=4)
+            q.add_argument('--methods',nargs='+',choices=METHODS,default=list(METHODS)); q.add_argument('--seeds',nargs='+',type=int,default=[11,29,47]); q.add_argument('--users',type=int,default=30); q.add_argument('--regimes',nargs='+',default=['aligned','mixed','conflict','nonlinear']); q.add_argument('--split',choices=('train','validation','test'),default='test'); q.add_argument('--max-seconds',type=float); q.add_argument('--reference-catalog')
+        elif name=='tune':
+            q.add_argument('--users',type=int,default=4); q.add_argument('--reference-catalog')
         elif name=='replay':
             q.add_argument('--responses',required=True); q.add_argument('--protocol',required=True); q.add_argument('--seeds',nargs='+',type=int,default=[11,29,47]); q.add_argument('--methods',nargs='+',choices=METHODS,default=list(METHODS))
         else: q.add_argument('--repeats',type=int,default=10)
     su=sub.add_parser('survey'); su.add_argument('--catalog',required=True); su.add_argument('--out',default='data/surveys'); su.add_argument('--participant',required=True); su.add_argument('--seed',type=int,default=11)
-    dr=sub.add_parser('direct'); dr.add_argument('--catalog',required=True); dr.add_argument('--runs',required=True); dr.add_argument('--out',required=True); dr.add_argument('--model',default='Qwen/Qwen2.5-7B-Instruct'); dr.add_argument('--revision')
+    dr=sub.add_parser('direct'); dr.add_argument('--catalog',required=True); dr.add_argument('--runs',required=True); dr.add_argument('--out',required=True); dr.add_argument('--model',default='Qwen/Qwen2.5-0.5B-Instruct'); dr.add_argument('--revision'); dr.add_argument('--max-seconds',type=float)
     re=sub.add_parser('report'); re.add_argument('--runs',required=True); re.add_argument('--out',required=True)
     a=p.parse_args()
     if a.command=='fetch':
         payload=fetch_synthtrips(a.out,a.revision,a.max_cities); result={'items':len(payload['items']),'revision':payload['revision']}
     elif a.command=='fixture': write_json(a.out,make_synthetic_catalog(a.items)); result={'path':a.out,'evidence':'synthetic fixture only'}
     elif a.command=='extract': result={'items':len(extract(a.catalog,a.out,a.cache,a.backend,a.model,a.revision)['items'])}
-    elif a.command=='run': result=run_suite(a.catalog,a.out,load_config(a.config),a.methods,a.seeds,a.users,a.regimes,a.split,a.max_seconds)
+    elif a.command=='run': result=run_suite(a.catalog,a.out,load_config(a.config),a.methods,a.seeds,a.users,a.regimes,a.split,a.max_seconds,a.reference_catalog)
     elif a.command=='tune': result=tune(a)
     elif a.command=='report': result=summarize(a.runs,a.out)
     elif a.command=='direct':
         from .direct import direct_rank
-        result=direct_rank(a.catalog,a.runs,a.out,a.model,a.revision)
+        result=direct_rank(a.catalog,a.runs,a.out,a.model,a.revision,a.max_seconds)
     elif a.command=='survey':
         from .human import make_survey
         result=make_survey(a.catalog,a.out,a.participant,a.seed)

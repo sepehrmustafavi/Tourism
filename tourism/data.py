@@ -112,7 +112,11 @@ class Catalog:
                 union = np.maximum(mask[i],mask[j]).sum()
                 jac = 1-np.minimum(mask[i],mask[j]).sum()/union if union else 0.
                 self.distance[i,j] = self.distance[j,i] = .5*jac+.5*(self.items[i]["country"]!=self.items[j]["country"])
-        self.hash = digest(payload)
+        semantic_items = [
+            {**item, "extraction": {k: v for k, v in item.get("extraction", {}).items() if k != "seconds"}}
+            for item in self.items
+        ]
+        self.hash = digest({**payload, "items": semantic_items})
 
     def context(self, context):
         # Confirmed budget cap and walkability request. Keep original observations' context.

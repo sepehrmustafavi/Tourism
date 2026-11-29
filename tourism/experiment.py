@@ -14,7 +14,7 @@ from .data import Catalog, read_json, write_json, digest
 
 METHODS = ("full","random_matched","entropy_matched","disagreement_matched", "ucb_matched",
            "no_questions","single_utility","independent","shared_transfer","travel_only",
-           "no_cost","no_rejuvenation","no_diversity","bt_random","bt_no_questions","popularity")
+           "no_cost","no_rejuvenation","no_diversity","bt_random","bt_no_questions","popularity","random_unmatched")
 
 @dataclass(frozen=True)
 class Config:
@@ -145,7 +145,7 @@ def ndcg(scores, relevance, k):
     return float(np.asarray(relevance)[order]@discount/den) if den>0 else 0.
 
 
-def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=None):
+def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=None, reference_catalog=None):
     if method not in METHODS: raise ValueError("Unknown method")
     if human is None:
         cat=episode_catalog(catalog,user,seed,cfg)
@@ -155,9 +155,18 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
         cfg=replace(cfg,context=tuple(human["context"]),weights=tuple(human["weights"]))
         if set(cat.feasible(cfg.context,cfg.purpose,cfg.require_verified)) != set(range(len(cat.items))):
             raise ValueError("Human episode contains infeasible candidates")
+    reference = cat
+    if reference_catalog is not None:
+        lookup = {item["id"]: i for i, item in enumerate(reference_catalog.items)}
+        reference = reference_catalog.subset([lookup[item["id"]] for item in cat.items])
+        for fitted, fixed in zip(cat.items, reference.items):
+            fields = ("destination", "country", "attributes", "text", "source_id", "source_version", "card_variant")
+            if any(fitted.get(field) != fixed.get(field) for field in fields):
+                raise ValueError("Reference catalog differs in item content or provenance")
     chi=cat.context(cfg.context)
+    reference_chi=reference.context(cfg.context)
     # The same frozen action pool is used by every method and hypothetical answer.
-    actions=build_actions(cat.phi,cat.psi,chi,cat.destinations,cat.distance,
+    actions=build_actions(reference.phi,reference.psi,reference_chi,reference.destinations,reference.distance,
                           range(len(cat.items)),cfg.k,cfg.actions,seed=19)
     if not actions: raise ValueError("No feasible actions")
     pair_rng=rng_for("pairs",user,seed)
@@ -166,10 +175,10 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
     holdout=pairs[len(warm):len(warm)+min(12,len(pairs)//4)]
     pool=pairs[len(warm)+len(holdout):][:cfg.pair_pool]
     if human is None:
-        tv,tt=truth(cat,user,seed,regime,cfg)
+        tv,tt=truth(reference,user,seed,regime,cfg)
         answer=lambda pair,target:simulated_answer(tv,tt,pair,target,user,seed,regime,cfg)
         relevance=(expit(tv[0]),expit(tt[0]))
-        oracle_j=list_scores(tv,tt,actions,cat.distance,cfg.weights)[0][0]
+        oracle_j=list_scores(tv,tt,actions,reference.distance,cfg.weights)[0][0]
     else:
         warm=[tuple(p) for p in human["warmup_pairs"]]
         holdout=[tuple(p) for p in human["test_pairs"]]
@@ -180,7 +189,7 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
         relevance=tuple(np.asarray(human["ratings"][t],float)/4 for t in ("V","T"))
         # This is empirical stated-rating utility, not true latent psychological utility.
         lv=[np.log(np.clip(r,1e-5,1-1e-5)/(1-np.clip(r,1e-5,1-1e-5)))[None,:] for r in relevance]
-        oracle_j=list_scores(*lv,actions,cat.distance,cfg.weights)[0][0]
+        oracle_j=list_scores(*lv,actions,reference.distance,cfg.weights)[0][0]
     mode={"independent":"independent","single_utility":"single","shared_transfer":"shared"}.get(method,"transfer")
     p=Posterior(cat.phi.shape[1],cat.psi.shape[1],chi.shape[1],cfg.particles,seed,
         sigma=cfg.sigma,tau=cfg.tau,delta=cfg.delta,mode=mode,
@@ -190,9 +199,22 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
                  cat.phi,cat.psi,cat.context)
     for pair in warm: assimilate(pair,"V",answer(pair,"V"))
     costs=[]; rows=[]; attempts=[]; judgments=0; answered=0
-    if method=='no_diversity' and sum(cfg.weights[:2])<=0:
-        raise ValueError('No-diversity ablation requires a positive relevance priority')
-    weights=cfg.weights if method!="no_diversity" else tuple(np.array(cfg.weights)*[1,1,0]/sum(np.array(cfg.weights)*[1,1,0]))
+    weights = cfg.weights
+    if method == "no_diversity":
+        relevance_weight = sum(weights[:2])
+        weights = tuple(w/relevance_weight for w in weights[:2]) + (0.,) if relevance_weight else (.5,.5,0.)
+    # Both randomized controls draw from the same order. Rotate the travel
+    # assignments within the budget to break matching while holding exposure fixed.
+    random_order = list(pool)
+    rng_for("policy", user, seed).shuffle(random_order)
+    random_count = min(len(pool), cfg.budget, cfg.judgment_budget//2 if cfg.judgment_budget is not None else cfg.budget)
+    travel_order = random_order[:random_count]
+    if random_count >= 2:
+        travel_order = travel_order[1:] + travel_order[:1]
+    elif random_count == 1 and len(random_order) >= 2:
+        travel_order = random_order[1:2]
+    reference_hash = digest([reference.hash, actions, holdout, oracle_j.tolist(), [x.tolist() for x in relevance],
+                             [answer(pair, target) for pair in holdout for target in ("V","T")]])
     decision_start=time.perf_counter()
     for turn in range(cfg.budget+1):
         v,t=p.utilities(cat.phi,cat.psi,chi)
@@ -204,11 +226,11 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
             scores=np.array([pop.get(str(item["attributes"].get("popularity","")).lower(),.5) for item in cat.items])
             logits=np.log(scores/(1-scores))
             v=t=np.broadcast_to(logits,(len(p.weights),len(logits))).copy()
-        j,fv,ft,div=list_scores(v,t,actions,cat.distance,weights)
+        j,fv,ft,div=list_scores(v,t,actions,reference.distance,weights)
         best=int(np.argmax(p.weights@j)); chosen=actions[best]
         row={"turn":turn,"method":method,"user":str(user),"seed":seed,"regime":regime,
             "evidence":"human_stated_preference" if human else "simulation",
-            "catalog_hash":cat.hash,"action_hash":digest(actions),"context":list(cfg.context),
+            "catalog_hash":cat.hash,"reference_hash":reference_hash,"action_hash":digest(actions),"context":list(cfg.context),
             "weights":list(cfg.weights),"list_ids":[cat.items[i]["id"] for i in chosen],
             "utility":float(oracle_j[best]),"regret":float(oracle_j.max()-oracle_j[best]),
             "diversity":float(div[best]),"questions":len(attempts),"judgments_requested":judgments,
@@ -253,7 +275,11 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
         targets=("T",) if method=="travel_only" else ("V","T")
         if cfg.judgment_budget is not None and judgments+len(targets)>cfg.judgment_budget: break
         tic=time.perf_counter()
-        if method in {"random_matched","bt_random"}: pair=pool[int(rng_for("policy",user,seed,turn).integers(len(pool)))]; value=None
+        if method in {"random_matched","bt_random","random_unmatched"}:
+            if method == "random_unmatched" and len(random_order) < 2:
+                break
+            pair = random_order[turn]
+            value = None
         elif method in {"disagreement_matched","ucb_matched"}:
             if method=="disagreement_matched": pair=shortlist(p,cat.phi,cat.psi,chi,pool,1)[0]
             else:
@@ -278,9 +304,14 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
                 costs.append(time.perf_counter()-tic)
                 break
         query_seconds=time.perf_counter()-tic; costs.append(query_seconds)
-        responses={target:answer(pair,target) for target in targets}
-        for target,ans in responses.items(): assimilate(pair,target,ans)
-        attempts.append({"pair":list(pair),"responses":responses,"net_evsi":value,"seconds":query_seconds})
+        target_pairs = {target: pair for target in targets}
+        if method == "random_unmatched":
+            target_pairs["T"] = travel_order[turn]
+        responses = {target: answer(target_pairs[target], target) for target in targets}
+        for target, ans in responses.items():
+            assimilate(target_pairs[target], target, ans)
+        attempts.append({"pair": list(pair), "target_pairs": target_pairs, "responses": responses,
+                         "net_evsi": value, "seconds": query_seconds})
         judgments+=len(targets); answered+=sum(ans!="skip" for ans in responses.values())
         pool.remove(pair) # Attempted skips cannot create loops.
     return {"rows":rows,"queries":attempts,"history":[asdict(o) for o in p.history],
@@ -291,7 +322,7 @@ def run_episode(catalog, cfg, method, user=0, seed=11, regime="mixed", human=Non
             "config":asdict(cfg),"environment":environment()}
 
 
-def run_suite(catalog_path,out,config,methods,seeds,users,regimes,split="test",max_seconds=None):
+def run_suite(catalog_path,out,config,methods,seeds,users,regimes,split="test",max_seconds=None,reference_path=None):
     if users<1 or not methods or not seeds or not regimes:
         raise ValueError('A nonempty experiment and positive user count are required')
     if len(set(methods))!=len(methods) or len(set(seeds))!=len(seeds) or len(set(regimes))!=len(regimes):
@@ -299,8 +330,9 @@ def run_suite(catalog_path,out,config,methods,seeds,users,regimes,split="test",m
     if any(m not in METHODS for m in methods) or any(r not in {'aligned','mixed','conflict','nonlinear'} for r in regimes):
         raise ValueError('Unknown method or simulation regime')
     cat=split_catalog(Catalog(read_json(catalog_path)),split)
+    reference = split_catalog(Catalog(read_json(reference_path)), split) if reference_path else None
     root=Path(out); root.mkdir(parents=True,exist_ok=True)
-    signature={"catalog":cat.hash,"config":asdict(config),"methods":methods,"seeds":seeds,
+    signature={"catalog":cat.hash,"reference_catalog":reference.hash if reference else cat.hash,"config":asdict(config),"methods":methods,"seeds":seeds,
                "users":users,"regimes":regimes,"split":split,"implementation":"v1"}
     # Include source hash so stale output cannot be reused after code changes.
     signature["code_hash"]=digest({p.name:p.read_text() for p in Path(__file__).parent.glob('*.py')})
@@ -317,6 +349,6 @@ def run_suite(catalog_path,out,config,methods,seeds,users,regimes,split="test",m
                     if target.exists(): continue
                     if max_seconds and time.perf_counter()-started>=max_seconds:
                         return {"completed_now":completed,"paused":True}
-                    result=run_episode(cat,config,method,user,seed,regime)
+                    result=run_episode(cat,config,method,user,seed,regime,reference_catalog=reference)
                     write_json(target,result); completed+=1
     return {"completed_now":completed,"paused":False}
