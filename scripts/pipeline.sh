@@ -6,20 +6,33 @@ STAGE="${1:-verify}"
 case "$STAGE" in
 verify)
   "$PYTHON_BIN" -m unittest discover -s tests -v
-  "$PYTHON_BIN" -m tourism.cli fixture --out data/fixture.json --items 200
-  "$PYTHON_BIN" -m tourism.cli run --catalog data/fixture.json --config configs/smoke.json --out results/smoke --users 1 --seeds 11
-  "$PYTHON_BIN" -m tourism.cli report --runs results/smoke --out results/smoke_report
+  mkdir -p results
+  VERIFY_DIR="$(mktemp -d results/verify.XXXXXX)"
+  "$PYTHON_BIN" -m tourism.cli fixture --out "$VERIFY_DIR/fixture.json" --items 200
+  "$PYTHON_BIN" -m tourism.cli run --catalog "$VERIFY_DIR/fixture.json" --config configs/smoke.json --out "$VERIFY_DIR/runs" --users 1 --seeds 11
+  "$PYTHON_BIN" -m tourism.cli report --runs "$VERIFY_DIR/runs" --out "$VERIFY_DIR/report"
+  ;;
+pilot)
+  "$PYTHON_BIN" -m tourism.cli fetch --out data/catalog_raw.json --revision 12a333da6c9036ac49444d9199cb690470b443ac
+  "$PYTHON_BIN" scripts/model_selection.py sample
+  "$PYTHON_BIN" -m tourism.cli extract --catalog data/model_pilot/sample.json --out data/model_pilot/small.json --backend llm --model Qwen/Qwen2.5-0.5B-Instruct
+  "$PYTHON_BIN" -m tourism.cli extract --catalog data/model_pilot/sample.json --out data/model_pilot/reference.json --backend llm --model Qwen/Qwen2.5-3B-Instruct
   ;;
 prepare)
-  "$PYTHON_BIN" -m tourism.cli fetch --out data/catalog_raw.json --revision 12a333da6c9036ac49444d9199cb690470b443ac
-  "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_llm.json --backend llm
+  mapfile -t model < <("$PYTHON_BIN" -c 'from tourism.data import read_json; x=read_json("results/selected_model.json"); print(x["model"]); print(x["revision"])')
+  "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_llm.json --backend llm --model "${model[0]}" --revision "${model[1]}"
+  "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_lexical.json --backend lexical
   "$PYTHON_BIN" scripts/audit.py --catalog data/catalog_llm.json --out data/semantic_audit.csv --records 100
   ;;
 tune)
-  "$PYTHON_BIN" -m tourism.cli tune --catalog data/catalog_llm.json --config configs/main.json --out results/hpo --users 4
-  "$PYTHON_BIN" scripts/estimate_runtime.py --catalog data/catalog_llm.json --config results/hpo/selected.json
+  "$PYTHON_BIN" -m tourism.cli tune --catalog data/catalog_llm.json --reference-catalog data/catalog_lexical.json --config configs/main.json --out results/hpo --users 4
+  "$PYTHON_BIN" scripts/estimate_runtime.py --catalog data/catalog_llm.json --reference-catalog data/catalog_lexical.json --config results/hpo/selected.json
   ;;
-main) bash scripts/run_molab.sh ;;
+main) bash scripts/run_suite.sh ;;
+lexical)
+  "$PYTHON_BIN" -m tourism.cli run --catalog data/catalog_lexical.json --reference-catalog data/catalog_lexical.json --config results/hpo/selected.json --out results/lexical --methods full --max-seconds "${MAX_SECONDS:-32400}"
+  "$PYTHON_BIN" scripts/backend_report.py --llm results/main --lexical results/lexical --out results/backend_comparison.json
+  ;;
 report)
   "$PYTHON_BIN" -m tourism.cli report --runs results/main --out results/report
   "$PYTHON_BIN" scripts/plot.py --summary results/report/summary.json --out results/figures
@@ -28,5 +41,5 @@ backup)
   "$PYTHON_BIN" scripts/archive.py --source results --out tourism_results.zip
   "$PYTHON_BIN" scripts/archive.py --source data --out tourism_data.zip
   ;;
-*) echo 'Usage: bash scripts/pipeline.sh {verify|prepare|tune|main|report|backup}' >&2; exit 2 ;;
+*) echo 'Usage: bash scripts/pipeline.sh {verify|pilot|prepare|tune|main|lexical|report|backup}' >&2; exit 2 ;;
 esac

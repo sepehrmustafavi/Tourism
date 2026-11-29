@@ -10,20 +10,19 @@ for path in sorted(Path(a.direct).glob('*.json')):
     source=llm.get('source_episode')
     if source is None: source=path.name.replace('llm_direct','random_matched')
     ref=read_json(Path(a.runs)/source);last=ref['rows'][-1]
-    full_path=Path(a.runs)/source.replace('random_matched','full')
-    if not full_path.exists():raise ValueError('Missing paired full episode')
-    full=read_json(full_path)['rows'][-1]
+    if llm.get('reference_hash') != last.get('reference_hash'):
+        raise ValueError('Direct ranking and numerical episode have different evaluation references')
     net=llm['net_utility'] if llm['valid'] else -ref['config']['evaluation_cost']*last['judgments_requested']
     rows.append({'user':last['user'],'seed':last['seed'],'regime':last['regime'],'evidence':last['evidence'],
-                 'valid':llm['valid'],'llm_net_utility':net,'full_net_utility':full['net_utility']})
+                 'valid':llm['valid'],'llm_net_utility':net,'bayesian_net_utility':last['net_utility']})
 tests=[]
 for evidence,regime in sorted({(r['evidence'],r['regime']) for r in rows}):
     subset=[r for r in rows if r['evidence']==evidence and r['regime']==regime];units={}
     for r in subset:
         key=r['user'] if evidence.startswith('human') else f"{r['seed']}:{r['user']}"
-        units.setdefault(key,[]).append(r['full_net_utility']-r['llm_net_utility'])
+        units.setdefault(key,[]).append(r['bayesian_net_utility']-r['llm_net_utility'])
     differences=[sum(v)/len(v) for v in units.values()]
     tests.append({'evidence':evidence,'regime':regime,**paired_test(differences),
                   'generation_validity':sum(r['valid'] for r in subset)/len(subset)})
-write_json(a.out,{'rows':rows,'tests':holm(tests),'invalid_policy':'zero reference utility; retain requested-judgment cost'})
+write_json(a.out,{'rows':rows,'tests':holm(tests),'comparator':'Bayesian random_matched on identical history and lists','invalid_policy':'zero reference utility; retain requested-judgment cost'})
 print(a.out)
