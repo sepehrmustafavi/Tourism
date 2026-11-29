@@ -69,6 +69,7 @@ def main():
         else: q.add_argument('--repeats',type=int,default=10)
     su=sub.add_parser('survey'); su.add_argument('--catalog',required=True); su.add_argument('--out',default='data/surveys'); su.add_argument('--participant',required=True); su.add_argument('--seed',type=int,default=11)
     dr=sub.add_parser('direct'); dr.add_argument('--catalog',required=True); dr.add_argument('--runs',required=True); dr.add_argument('--out',required=True); dr.add_argument('--model',default='Qwen/Qwen2.5-0.5B-Instruct'); dr.add_argument('--revision'); dr.add_argument('--max-seconds',type=float)
+    dr.add_argument('--decoder', choices=('json', 'candidate-codes'), default='json')
     re=sub.add_parser('report'); re.add_argument('--runs',required=True); re.add_argument('--out',required=True)
     a=p.parse_args()
     if a.command=='fetch':
@@ -80,7 +81,7 @@ def main():
     elif a.command=='report': result=summarize(a.runs,a.out)
     elif a.command=='direct':
         from .direct import direct_rank
-        result=direct_rank(a.catalog,a.runs,a.out,a.model,a.revision,a.max_seconds)
+        result=direct_rank(a.catalog,a.runs,a.out,a.model,a.revision,a.max_seconds,a.decoder)
     elif a.command=='survey':
         from .human import make_survey
         result=make_survey(a.catalog,a.out,a.participant,a.seed)
