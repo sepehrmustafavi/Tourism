@@ -12,7 +12,7 @@ Use three clearly separated evidence layers:
 
 The human instrument collects all pool responses before algorithmic replay. It validates target separation, held-out prediction, and retrospective policy comparison. It does not establish that an adaptive conversation reduces experienced burden: query count in replay is a counterfactual algorithmic cost. Ratings and pair judgments share a participant/session and are not independent observations. Randomized pair orientation and target order are logged, but asking both targets can anchor responses. Disclose this limitation. A live randomized study can be future work; do not invent it for the deadline.
 
-Simulation is not a substitute for human evidence for the behavioral distinction. If no human data can be collected within ten days, present a narrower proof of concept with a mechanism evaluation and avoid claiming established real-user effectiveness. JITT permits technical-theoretical and proof-of-concept work, but requires a substantive tourism/IT contribution. This design is an informed proposal, not an editorial minimum or promise of acceptance.
+Simulation is not a substitute for human evidence for the behavioral distinction. A simulation-only analysis supports a narrower proof of concept focused on mechanism evaluation. JITT permits technical-theoretical and proof-of-concept work, but requires a substantive tourism/IT contribution. This design is an informed proposal, not an editorial minimum or promise of acceptance.
 
 ## Research questions
 
@@ -24,11 +24,7 @@ Simulation is not a substitute for human evidence for the behavioral distinction
 
 ## 4.1 Hardware and Software Environment
 
-Use one attached RTX PRO 6000 Blackwell for the frozen local 7B LLM, with BF16 inference and no fine-tuning. CPU FP64 NumPy/SciPy implements SMC and finite-action EVSI. GPU acceleration of this small numerical workload is not assumed to be beneficial. Log actual Python, NumPy, SciPy, PyTorch, CUDA, driver and GPU information in every result; do not hard-code an environment that was not observed. Install a Blackwell-compatible PyTorch build in MoLab and verify CUDA before model inference. The code records the model's immutable Hugging Face revision. Save `pip freeze` with the run.
-
-Official MoLab documentation currently describes 4 default CPU cores, 32 GB RAM, a 96 GB GPU, sessions up to 12 hours and shutdown after 90 minutes idle. Those are service limits, not guaranteed throughput. Ordinary generated files are not automatically durable. Use a nine-hour soft run budget; export results and feature caches before stopping. Existing completed user/method episodes are resumed, while a single interrupted episode is rerun deterministically.
-
-Table 4.1: observed environment, precision, model/revision and software versions. Include GPU extraction time separately from CPU decision latency.
+Record the observed execution environment, package versions, precision and model revision with experiment artifacts. Frozen semantic extraction runs offline. SMC and EVSI use NumPy/SciPy in double precision. Report extraction separately from decision latency.
 
 ## 4.2 Datasets
 
@@ -88,7 +84,7 @@ Expected direction is a hypothesis, not an outcome: full transfer need not win f
 | no_rejuvenation | Posterior-invariant MH move | ESS alone versus support impoverishment |
 | no_diversity | Diversity objective | Relevance/variety tradeoff |
 
-Travel-only and matched queries request different numbers of judgments. Present per-query AND per-judgment curves and use `scripts/judgment_budget.py` to compare under the same judgment cap. Do not claim that same turn count alone establishes lower interaction cost. A same-pair versus different-pair matchedness intervention would need a separate acquisition design; the current travel-only test isolates the additional target, not every possible effect of matching.
+Compare `random_matched` with `random_unmatched` under the same judgment budget. Both use the same random viewing sequence and the same travel pair multiset when at least two rounds are available. A cyclic shift changes the grouping of viewing and travel judgments. For a single round the different-pair condition uses the next preassigned travel pair. This isolates evidence grouping and ordering under randomized selection. Compare `travel_only` separately for the added viewing target and report outcome trajectories by requested judgments.
 
 ## 4.7 Complexity Analysis
 
@@ -96,7 +92,7 @@ Let N be admitted items, D all utility dimensions, M particles, A represented li
 
 Bounded action construction performs up to 5A trials, each greedily selecting K destinations; its deterministic heuristic can omit a good action. `scripts/action_gap.py` compares the represented Bayes action with all ordered lists on a tiny catalog. This is an approximation check, not a full-catalog guarantee.
 
-`tourism benchmark` profiles 12 size settings and multiple repetitions. Report query-only timings separately from process startup, LLM download/extraction, catalog loading and disk writes. Measure peak CUDA memory for extraction using MoLab's GPU and save it with the environment. Development CPU timings cannot be presented as RTX results.
+`tourism benchmark` profiles 12 size settings and multiple repetitions. Report query-only timings separately from process startup, LLM download/extraction, catalog loading and disk writes. Record peak accelerator memory and the precision used for extraction.
 
 ## 4.8 Baseline Comparison
 
@@ -109,43 +105,12 @@ Bounded action construction performs up to 5A trials, each greedily selecting K 
 | entropy_matched | Same posterior, maximum predictive outcome entropy | Uncertainty-based acquisition |
 | disagreement_matched | Same posterior, target-reversal probability | Isolate disagreement heuristic |
 | ucb_matched | Same posterior, absolute mean plus SD of pair difference | Transparent BO-inspired heuristic |
-| llm_direct (optional GPU run) | Frozen Qwen list selector with random_matched's EXACT history and action lists | Direct LLM ranking on equal evidence |
+| llm_direct | Frozen Qwen list selector with random_matched's EXACT history and action lists | Direct LLM ranking on equal evidence |
 
 These are explicit baselines and controlled adaptations. `ucb_matched` is NOT PEBOL: PEBOL includes an NLI-based item-belief update and language acquisition. `llm_direct` is NOT an official reproduction of LLM4Rerank, TRACE, GATE or DiMA. Cite those works for positioning only unless their official full implementations are actually run on a justified task adapter. A strong recent external comparison remains desirable; budget the direct frozen-LLM run to provide a different model family without falsely renaming a heuristic. The direct model is evaluated on utility/regret and generation validity; it does not expose probabilities for the pairwise NLL table. Invalid outputs are retained, reported and assigned zero reference utility in the conservative all-attempt analysis.
 
-Also compare lexical and LLM feature backends with identical evidence splits. The LLM is a frozen Qwen2.5-7B-Instruct with immutable revision, greedy decoding and 384 output-token cap. Exact-span checks ensure source linkage but NOT semantic correctness. Export a blinded feature audit with `scripts/audit.py`; two annotators can judge semantic support on a sampled set of records, resolve disagreements and report raw agreement/precision. Absence of a recognized aspect is missingness, not a negative preference label. An LLM judge alone is insufficient as ground truth for the central behavioral claim.
+Compare lexical and LLM representations using a fixed lexical reference for simulated answers, held-out utility, represented actions and diversity. The reference can favor representations consistent with that vocabulary. Interpret the contrast within this reference and use human stated judgments as a separate source of evidence. The same immutable model revision is used throughout the main run. The validation-only decision rule and optional stronger direct-ranker comparison are defined in the execution guide.
 
 ## 4.9 Discussions
 
 Discuss when transfer helps and harms, matched response anchoring, skip forecast misspecification, posterior nonidentifiability, finite action/query coverage, source metadata missingness and staleness, editorial text-card versus actual social-feed validity, European city coverage, small convenience samples, within-session test-item exposure, and retrospective versus live conversation differences. Discuss feasibility without turning list diversity into a sustainability claim. Provide trace examples of supported feature evidence, rejected unsupported spans, excluded critical-unknown items, zero-query decisions and conflicting judgments. Do not cherry-pick only successful examples.
-
-## Ten-day execution plan
-
-| Day | Deliverable |
-|---|---|
-| 1 | Freeze protocol and catalog, measure extraction/inference speed, test instrument on 3–5 pilot participants |
-| 2 | Extract/cache LLM features, audit semantic support, finalize prompts/schema and validation-only HPO |
-| 3–5 | Collect human judgments in parallel with bounded core simulation; export checkpoints every session |
-| 6 | Run missingness/noise/weight sensitivities and numerical convergence/action-gap checks |
-| 7 | Run direct LLM baseline, targeted feature ablation and latency profiles |
-| 8 | Freeze data exclusions and aggregate paired user results, intervals and corrected tests |
-| 9 | Write Chapter 4, revise overclaims in Chapters 1–3, prepare figures and evidence appendix |
-| 10 | Reproduce selected runs from clean outputs, check references and anonymization, submit |
-
-Planning budget: reserve one GPU session for extraction and one for direct ranking, and multiple CPU sessions for the main numerical experiments. These are allocations, not measured runtime promises. Use actual pilot seconds to estimate remaining workload before launching a full suite. If the budget is exceeded, cut secondary sensitivity combinations first and record the change before examining test outcomes. Preserve the four simulator regimes, the core controls, three seeds and the human evidence wherever possible.
-
-## Sources checked
-
-- Journal scope: https://link.springer.com/journal/40558/aims-and-scope
-- Author guidelines, quantitative methods and code/data availability: https://link.springer.com/journal/40558/submission-guidelines
-- Official MoLab limits/storage: https://docs.marimo.io/guides/molab/
-- SynthTRIPs dataset and code: https://huggingface.co/datasets/ashmib/SynthTRIPs and https://github.com/ashmibanerjee/synthTRIPS-code
-- TravelPlanner official task: https://github.com/OSU-NLP-Group/TravelPlanner
-- PEBOL primary paper: https://arxiv.org/abs/2405.00981
-- Qwen model card: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
-
-Rechecked journal and MoLab guidance on 16 November 2026. JITT explicitly asks for experimental conditions/manipulation checks, questionnaire items and sample-size adequacy; code/data access is strongly encouraged and a data-availability statement is required. Its citation style is author–year with an alphabetized reference list; the uploaded numeric references need conversion. It uses double-anonymous review, so an author-identifying GitHub URL must not be carelessly placed in reviewer-facing materials. Use an anonymized archive when appropriate. No human recruitment, consent collection, GPU run or journal submission is implied by the availability of this code.
-
-## Runtime calibration command
-
-Before the main experiment, run `python scripts/estimate_runtime.py --catalog data/catalog_llm.json --config results/hpo/selected.json`. The saved plan times every numerical method on validation conflict users and scales to 5,760 episodes, with a twofold planning allowance. It excludes LLM inference, HPO, recruitment, reporting and downloads; repeat on the actual MoLab session. `bash scripts/pipeline.sh backup` exports both results and feature caches.
