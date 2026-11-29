@@ -30,4 +30,11 @@ python -m tourism.cli benchmark --catalog data/catalog_llm.json --config results
 python scripts/judgment_budget.py --catalog data/catalog_llm.json --config results/hpo/selected.json
 ```
 
+The candidate-code decoder is a separate diagnostic for format failure in the direct ranker. It selects the highest-scoring token among the supplied list codes, using the same candidate set and response history. Keep its results in a separate directory and retain all outcomes from free generation.
+
+```bash
+python -m tourism.cli direct --catalog data/catalog_llm.json --runs results/main --out results/direct_codes --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775 --decoder candidate-codes
+python scripts/direct_report.py --direct results/direct_codes --runs results/main --out results/direct_codes_comparison.json
+```
+
 The survey and replay commands support a future stated-preference study. Any future collection should use the same semantic catalog snapshot for collection and replay.
