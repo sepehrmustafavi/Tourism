@@ -19,8 +19,10 @@ pilot)
   "$PYTHON_BIN" -m tourism.cli extract --catalog data/model_pilot/sample.json --out data/model_pilot/reference.json --backend llm --model Qwen/Qwen2.5-3B-Instruct
   ;;
 prepare)
-  mapfile -t model < <("$PYTHON_BIN" -c 'from tourism.data import read_json; x=read_json("results/selected_model.json"); print(x["model"]); print(x["revision"])')
-  "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_llm.json --backend llm --model "${model[0]}" --revision "${model[1]}"
+  if [[ ! -f data/catalog_raw.json ]]; then
+    "$PYTHON_BIN" -m tourism.cli fetch --out data/catalog_raw.json --revision 12a333da6c9036ac49444d9199cb690470b443ac
+  fi
+  "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_llm.json --backend llm --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775
   "$PYTHON_BIN" -m tourism.cli extract --catalog data/catalog_raw.json --out data/catalog_lexical.json --backend lexical
   "$PYTHON_BIN" scripts/audit.py --catalog data/catalog_llm.json --out data/semantic_audit.csv --records 100
   ;;
