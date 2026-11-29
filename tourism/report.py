@@ -48,7 +48,7 @@ def summarize(directory,out):
         group=(row["evidence"],row["regime"],row["method"])
         key=(row['evidence'],row['regime'],row['seed'],row['user'])
         # Mixing different action sets or utility references invalidates paired comparisons.
-        signature=tuple(str(row.get(k)) for k in ('catalog_hash','action_hash','context','weights'))
+        signature=tuple(str(row.get(k)) for k in ('catalog_hash','reference_hash','action_hash','context','weights'))
         if key in comparable and comparable[key]!=signature:
             raise ValueError('Incomparable catalog/actions/context/priorities in paired report')
         comparable[key]=signature
